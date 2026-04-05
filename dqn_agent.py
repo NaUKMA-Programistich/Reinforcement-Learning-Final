@@ -47,13 +47,15 @@ class BoardQNet(nn.Module):
 @dataclass
 class DQNConfig:
     gamma: float = 0.99
-    lr: float = 1e-3
+    lr: float = 3e-4
     batch_size: int = 128
     buffer_size: int = 100_000
-    target_update_every: int = 500
+    target_update_every: int = 1000
+    tau: float = 0.005
     epsilon: float = 1.0
     epsilon_min: float = 0.05
     epsilon_decay: float = 0.9995
+    reward_clip: float = 1.0
 
 
 class DQNAgent:
@@ -67,8 +69,9 @@ class DQNAgent:
         self.target.load_state_dict(self.online.state_dict())
         self.target.eval()
 
-        self.optimizer = optim.Adam(self.online.parameters(), lr=self.config.lr)
-        self.loss_fn = nn.MSELoss()
+        self.optimizer = optim.Adam(self.online.parameters(), lr=self.config.lr, eps=1e-5)
+        # Huber loss is more robust to large TD errors than MSE.
+        self.loss_fn = nn.SmoothL1Loss(beta=1.0)
 
         self.replay: Deque[Transition] = deque(maxlen=self.config.buffer_size)
         self.train_steps = 0
@@ -136,8 +139,9 @@ class DQNAgent:
         done: bool,
         next_valid_actions: List[int],
     ) -> None:
+        r = float(np.clip(reward, -self.config.reward_clip, self.config.reward_clip))
         next_mask = self.actions_to_mask(next_valid_actions, self.action_size)
-        self.replay.append((state_t, int(action), float(reward), next_state_t, float(done), next_mask))
+        self.replay.append((state_t, int(action), r, next_state_t, float(done), next_mask))
 
     def train_step(self) -> float | None:
         if len(self.replay) < self.config.batch_size:
@@ -155,9 +159,13 @@ class DQNAgent:
         q_values = self.online(states).gather(1, actions.unsqueeze(1)).squeeze(1)
 
         with torch.no_grad():
-            next_q = self.target(next_states)
-            masked_next_q = next_q.masked_fill(~next_masks, -1e9)
-            next_best = masked_next_q.max(dim=1).values
+            # Double DQN: action selection by online net, evaluation by target net.
+            next_q_online = self.online(next_states)
+            next_q_target = self.target(next_states)
+
+            masked_online = next_q_online.masked_fill(~next_masks, -1e9)
+            next_actions = masked_online.argmax(dim=1, keepdim=True)
+            next_best = next_q_target.gather(1, next_actions).squeeze(1)
             has_next = next_masks.any(dim=1)
             next_best = torch.where(has_next, next_best, torch.zeros_like(next_best))
             target = rewards + self.config.gamma * (1.0 - dones) * next_best
@@ -170,6 +178,11 @@ class DQNAgent:
         self.optimizer.step()
 
         self.train_steps += 1
+        # Soft target update each step to avoid abrupt target shifts.
+        tau = self.config.tau
+        for t_param, o_param in zip(self.target.parameters(), self.online.parameters()):
+            t_param.data.mul_(1.0 - tau).add_(tau * o_param.data)
+
         if self.train_steps % self.config.target_update_every == 0:
             self.target.load_state_dict(self.online.state_dict())
 

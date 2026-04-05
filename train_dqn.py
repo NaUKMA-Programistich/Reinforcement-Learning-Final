@@ -11,21 +11,58 @@ from __future__ import annotations
 import argparse
 import numpy as np
 import matplotlib.pyplot as plt
+import torch
 
 from checkers_env import CheckersEnv
 from dqn_agent import DQNAgent, DQNConfig
+
+
+def evaluate_agent(agent: DQNAgent, env: CheckersEnv, num_games: int = 100) -> float:
+    """Evaluate agent with epsilon=0 against random opponent. Returns win rate (0-100)."""
+    old_eps = agent.epsilon
+    agent.epsilon = 0.0
+    wins = 0
+
+    for _ in range(num_games):
+        obs, _ = env.reset(options={"start_player": 1})
+        done = False
+
+        while not done:
+            player = int(obs[-1])
+            valid_actions = env.get_valid_actions(player)
+            if not valid_actions:
+                break
+
+            if player == -1:
+                action = int(np.random.choice(valid_actions))
+            else:
+                state_t = agent.obs_to_tensor(obs)
+                action = agent.choose_action(state_t, valid_actions)
+
+            obs, _, terminated, truncated, info = env.step(action)
+            done = terminated or truncated
+
+        if info.get("winner") == 1:
+            wins += 1
+
+    agent.epsilon = old_eps
+    return 100.0 * wins / num_games
 
 
 def train_dqn(
     episodes: int = 10000,
     opponent_mode: str = "random",
     gamma: float = 0.99,
-    lr: float = 1e-3,
+    lr: float = 3e-4,
     batch_size: int = 128,
     buffer_size: int = 100_000,
-    target_update_every: int = 500,
+    target_update_every: int = 1000,
+    tau: float = 0.005,
     epsilon_decay: float = 0.9995,
+    reward_clip: float = 1.0,
     save_path: str = "dqn_model.pt",
+    eval_every: int = 500,
+    eval_games: int = 50,
 ):
     if opponent_mode not in {"random", "selfplay"}:
         raise ValueError("opponent_mode має бути 'random' або 'selfplay'")
@@ -36,7 +73,9 @@ def train_dqn(
         batch_size=batch_size,
         buffer_size=buffer_size,
         target_update_every=target_update_every,
+        tau=tau,
         epsilon_decay=epsilon_decay,
+        reward_clip=reward_clip,
     )
 
     env = CheckersEnv(start_player=1)
@@ -45,11 +84,15 @@ def train_dqn(
     results = []
     win_rates = []
     losses = []
+    eval_results = []
+    best_eval_win_rate = 0.0
+    best_checkpoint_path = save_path.replace(".pt", "_best.pt")
     LOG_EVERY = 100
 
     print(
         f"DQN навчання: {episodes} епізодів | режим суперника={opponent_mode} | device={agent.device}"
     )
+    print(f"Оцінка кожні {eval_every} епізодів, checkpoint: {best_checkpoint_path}")
     print("-" * 80)
 
     for ep in range(episodes):
@@ -99,30 +142,62 @@ def train_dqn(
             losses_n = last.count("loss")
             draws = last.count("draw")
             avg_loss = float(np.mean(losses[-500:])) if losses else 0.0
+            q_probe = 0.0
+            if len(agent.replay) >= agent.config.batch_size:
+                probe_state = agent.replay[-1][0]
+                with torch.no_grad():
+                    q_vals = agent.online(
+                        torch.tensor(probe_state, dtype=torch.float32, device=agent.device).unsqueeze(0)
+                    )[0]
+                q_probe = float(q_vals.abs().mean().item())
             win_rates.append(wins)
             print(
                 f"Ep {ep+1:>6}/{episodes} | "
                 f"W:{wins:>3} L:{losses_n:>3} D:{draws:>3} | "
                 f"eps={agent.epsilon:.3f} | "
                 f"replay={len(agent.replay):>6} | "
-                f"loss={avg_loss:.4f}"
+                f"loss={avg_loss:.4f} | "
+                f"|Q|={q_probe:.3f}"
             )
 
-    agent.save(save_path)
-    print(f"\nМодель збережено: {save_path}")
+        # Periodic evaluation and checkpointing
+        if (ep + 1) % eval_every == 0:
+            eval_wr = evaluate_agent(agent, env, eval_games)
+            eval_results.append(eval_wr)
+            print(
+                f"  [EVAL @ Ep {ep+1}] Оцінка {eval_games} ігор | "
+                f"Win Rate (eps=0): {eval_wr:.1f}% | "
+                f"Best so far: {best_eval_win_rate:.1f}%"
+            )
+            if eval_wr > best_eval_win_rate:
+                best_eval_win_rate = eval_wr
+                agent.save(best_checkpoint_path)
+                print(f"  ✓ Нова найкраща модель збережена: {best_checkpoint_path}")
 
-    _plot(win_rates, LOG_EVERY)
+    agent.save(save_path)
+    print(f"\nФінальна модель збережено: {save_path}")
+    print(f"Найкраща модель (за оцінкою): {best_checkpoint_path} (win rate={best_eval_win_rate:.1f}%)")
+
+    _plot(win_rates, LOG_EVERY, eval_results, eval_every)
     return agent
 
 
-def _plot(win_rates: list, log_every: int):
+def _plot(win_rates: list, log_every: int, eval_results: list = None, eval_every: int = 500):
+    fig, ax = plt.subplots(figsize=(12, 5))
+    
     episodes = range(log_every, (len(win_rates) + 1) * log_every, log_every)
-    plt.figure(figsize=(10, 4))
-    plt.plot(list(episodes), win_rates, marker="o", linewidth=1.5)
-    plt.xlabel("Епізод")
-    plt.ylabel(f"Перемог білих за {log_every} епізодів")
-    plt.title("DQN: Шашки 6×6 — прогрес навчання")
-    plt.grid(True, alpha=0.3)
+    ax.plot(list(episodes), win_rates, marker="o", linewidth=1.5, label="Training (greedy 50 games)")
+    
+    if eval_results:
+        eval_episodes = range(eval_every, (len(eval_results) + 1) * eval_every, eval_every)
+        ax.plot(list(eval_episodes), eval_results, marker="s", linewidth=2, label="Evaluation (greedy, eps=0)")
+    
+    ax.set_xlabel("Епізод")
+    ax.set_ylabel("Win Rate (%)")
+    ax.set_title("DQN: Шашки 6×6 — прогрес навчання")
+    ax.grid(True, alpha=0.3)
+    ax.legend()
+    ax.set_ylim([0, 105])
     plt.tight_layout()
     plt.savefig("training_results_dqn.png", dpi=120)
     plt.show()
@@ -134,12 +209,16 @@ def _parse_args():
     p.add_argument("--episodes", type=int, default=10000)
     p.add_argument("--opponent-mode", type=str, default="random", choices=["random", "selfplay"])
     p.add_argument("--gamma", type=float, default=0.99)
-    p.add_argument("--lr", type=float, default=1e-3)
+    p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--batch-size", type=int, default=128)
-    p.add_argument("--buffer-size", type=int, default=100000)
-    p.add_argument("--target-update-every", type=int, default=500)
+    p.add_argument("--buffer-size", type=int, default=100_000)
+    p.add_argument("--target-update-every", type=int, default=1000)
+    p.add_argument("--tau", type=float, default=0.005)
     p.add_argument("--epsilon-decay", type=float, default=0.9995)
+    p.add_argument("--reward-clip", type=float, default=1.0)
     p.add_argument("--save", type=str, default="dqn_model.pt")
+    p.add_argument("--eval-every", type=int, default=500)
+    p.add_argument("--eval-games", type=int, default=50)
     return p.parse_args()
 
 
@@ -153,6 +232,10 @@ if __name__ == "__main__":
         batch_size=args.batch_size,
         buffer_size=args.buffer_size,
         target_update_every=args.target_update_every,
+        tau=args.tau,
         epsilon_decay=args.epsilon_decay,
+        reward_clip=args.reward_clip,
         save_path=args.save,
+        eval_every=args.eval_every,
+        eval_games=args.eval_games,
     )
