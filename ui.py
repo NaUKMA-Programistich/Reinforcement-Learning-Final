@@ -50,10 +50,10 @@ C_BG        = ( 30,  30,  40)
 C_PANEL_BG  = ( 38,  38,  52)
 C_DIVIDER   = ( 70,  70,  90)
 
-C_AGENT     = ( 90, 170, 255)   # блакитний — агент
-C_AGENT_K   = ( 40, 110, 200)   # дамка агента
-C_OPP       = (215,  70,  70)   # червоний — суперник
-C_OPP_K     = (145,  25,  25)   # дамка суперника
+C_AGENT     = ( 90, 170, 255)   # блакитний — гравець 1
+C_AGENT_K   = ( 40, 110, 200)   # дамка гравця 1
+C_OPP       = (215,  70,  70)   # червоний — гравець -1
+C_OPP_K     = (145,  25,  25)   # дамка гравця -1
 C_OUTLINE   = (255, 255, 255)
 C_KING_DOT  = (255, 215,  40)
 C_SHADOW    = ( 20,  20,  30)
@@ -78,7 +78,7 @@ def draw_board(surface: pygame.Surface) -> None:
 
 
 def draw_highlight(surface: pygame.Surface, last_from, last_to) -> None:
-    """Підсвічує клітинки останнього ходу агента."""
+    """Підсвічує клітинки останнього ходу."""
     for pos, alpha in ((last_from, 55), (last_to, 100)):
         if pos:
             r, c = pos
@@ -113,9 +113,10 @@ def draw_panel(
     font_big:     _FTFont,
     font_med:     _FTFont,
     font_sm:      _FTFont,
-    agent_count:  int,
-    opp_count:    int,
+    p1_count:     int,
+    p2_count:     int,
     step:         int,
+    current_player: int,
     paused:       bool,
     speed_ms:     int,
     winner,
@@ -141,8 +142,8 @@ def draw_panel(
 
     # Лічильники фігур
     for label, count, color in (
-        ("Агент  (o/O):", agent_count, C_AGENT),
-        ("Суперник (x/X):", opp_count,  C_OPP),
+        ("Гравець 1 (o/O):", p1_count, C_AGENT),
+        ("Гравець-1 (x/X):", p2_count,  C_OPP),
     ):
         lbl = font_med.render(label, True, C_GRAY)
         cnt = font_big.render(str(count), True, color)
@@ -153,14 +154,15 @@ def draw_panel(
     y += 4;  divider(y);  y += 10
 
     # Хід
-    surface.blit(font_med.render(f"Хід: {step}", True, C_GRAY), (px + 12, y))
+    turn_label = "P1" if current_player == 1 else "P2"
+    surface.blit(font_med.render(f"Хід: {step}  (черга: {turn_label})", True, C_GRAY), (px + 12, y))
     y += 22
 
     # Статус
     if winner is not None:
         msg, col = {
-            1:  ("АГЕНТ ПЕРЕМІГ!",    C_GREEN),
-            -1: ("Суперник переміг.", C_RED),
+            1:  ("ГРАВЕЦЬ 1 ПЕРЕМІГ!",    C_GREEN),
+            -1: ("Гравець -1 переміг.", C_RED),
             0:  ("НІЧИЯ",             C_YELLOW),
         }[winner]
         st = font_med.render(msg, True, col)
@@ -189,9 +191,9 @@ def draw_panel(
         sym    = PIECE_SYMS.get(ev["piece"], "?")
         cap    = " ★" if ev["captured_pos"] else ""
         king   = " ♛" if ev["became_king"]  else ""
-        pl     = "Аг" if ev["player"] == "agent" else "Су"
+        pl     = "P1" if ev["player"] == 1 else "P2"
         line   = f"#{ev.get('step','?'):>3} {pl} {sym}({fr},{fc})→({tr},{tc}){cap}{king}"
-        col    = C_AGENT if ev["player"] == "agent" else C_OPP
+        col    = C_AGENT if ev["player"] == 1 else C_OPP
         lt     = font_sm.render(line, True, col)
         surface.blit(lt, (px + 12, y))
         y += lt.get_height() + 1
@@ -237,7 +239,7 @@ def main() -> None:
         print("Модель не знайдена — агент грає випадково.")
 
     def new_game():
-        e = CheckersEnv(opponent_random_prob=0.3)
+        e = CheckersEnv()
         s, _ = e.reset()
         return e, s, False, None, [], None, None
 
@@ -279,23 +281,24 @@ def main() -> None:
                 elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
                     speed_ms = min(2000, speed_ms + 100)
 
-        # ── Крок гри ──
+        # ── Крок гри (агент грає за обидві сторони) ──
         if not paused and not done and (now - last_step_time >= speed_ms):
-            valid_actions = env.get_valid_actions()
-            if not valid_actions:
+            valid = env.valid_actions_for_current_player()
+            if not valid:
                 done, winner = True, 0
             else:
-                action = agent.choose_action(state, valid_actions)
-                state, _, terminated, truncated, info = env.step(action)
+                action = agent.choose_action(env.obs_for_current_player(), valid)
+                env_action = env.to_env_action(action)
+
+                state, _, terminated, truncated, info = env.step(env_action)
                 done = terminated or truncated
 
                 new_evs = info.get("last_events", [])
                 move_log.extend(new_evs)
 
-                agent_evs = [e for e in new_evs if e["player"] == "agent"]
-                if agent_evs:
-                    last_from = agent_evs[-1]["from"]
-                    last_to   = agent_evs[-1]["to"]
+                if new_evs:
+                    last_from = new_evs[-1]["from"]
+                    last_to   = new_evs[-1]["to"]
 
                 if done:
                     winner = info.get("winner", 0)
@@ -308,12 +311,13 @@ def main() -> None:
         draw_highlight(screen, last_from, last_to)
         draw_pieces(screen, env.board)
 
-        agent_count = int(np.sum(env.board > 0))
-        opp_count   = int(np.sum(env.board < 0))
+        p1_count = int(np.sum(env.board > 0))
+        p2_count = int(np.sum(env.board < 0))
 
         draw_panel(
             screen, font_big, font_med, font_sm,
-            agent_count, opp_count, env.steps,
+            p1_count, p2_count, env.steps,
+            env.current_player,
             paused, speed_ms, winner, move_log,
         )
 
