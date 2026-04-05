@@ -189,7 +189,7 @@ def draw_panel(
         sym    = PIECE_SYMS.get(ev["piece"], "?")
         cap    = " ★" if ev["captured_pos"] else ""
         king   = " ♛" if ev["became_king"]  else ""
-        pl     = "Аг" if ev["player"] == "agent" else "Су"
+        pl     = "Бі" if ev["player"] == 1 else "Чо"
         line   = f"#{ev.get('step','?'):>3} {pl} {sym}({fr},{fc})→({tr},{tc}){cap}{king}"
         col    = C_AGENT if ev["player"] == "agent" else C_OPP
         lt     = font_sm.render(line, True, col)
@@ -237,7 +237,7 @@ def main() -> None:
         print("Модель не знайдена — агент грає випадково.")
 
     def new_game():
-        e = CheckersEnv(opponent_random_prob=0.3)
+        e = CheckersEnv(start_player=1)
         s, _ = e.reset()
         return e, s, False, None, [], None, None
 
@@ -281,21 +281,25 @@ def main() -> None:
 
         # ── Крок гри ──
         if not paused and not done and (now - last_step_time >= speed_ms):
-            valid_actions = env.get_valid_actions()
+            current_player = int(state[-1])
+            valid_actions = env.get_valid_actions(current_player)
             if not valid_actions:
                 done, winner = True, 0
             else:
-                action = agent.choose_action(state, valid_actions)
+                if current_player == 1:
+                    action = agent.choose_action(state[:-1], valid_actions)
+                else:
+                    action = int(np.random.choice(valid_actions))
+
                 state, _, terminated, truncated, info = env.step(action)
                 done = terminated or truncated
 
                 new_evs = info.get("last_events", [])
                 move_log.extend(new_evs)
 
-                agent_evs = [e for e in new_evs if e["player"] == "agent"]
-                if agent_evs:
-                    last_from = agent_evs[-1]["from"]
-                    last_to   = agent_evs[-1]["to"]
+                if new_evs and new_evs[-1]["player"] == 1:
+                    last_from = new_evs[-1]["from"]
+                    last_to   = new_evs[-1]["to"]
 
                 if done:
                     winner = info.get("winner", 0)

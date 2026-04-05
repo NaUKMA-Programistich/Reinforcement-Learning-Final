@@ -3,7 +3,7 @@
 
 Запуск:
     python train.py
-    python train.py --episodes 10000 --opponent-random-prob 0.5
+    python train.py --episodes 10000 --opponent-mode random
 """
 
 import argparse
@@ -16,39 +16,64 @@ from agent import QLearningAgent
 
 def train(
     episodes: int = 5000,
-    opponent_random_prob: float = 0.3,
+    opponent_mode: str = "random",
     alpha: float = 0.1,
     gamma: float = 0.95,
     epsilon_decay: float = 0.995,
     save_path: str = "q_table.pkl",
 ):
-    env = CheckersEnv(opponent_random_prob=opponent_random_prob)
+    if opponent_mode not in {"random", "selfplay"}:
+        raise ValueError("opponent_mode має бути 'random' або 'selfplay'")
+
+    env = CheckersEnv(start_player=1)
     agent = QLearningAgent(alpha=alpha, gamma=gamma, epsilon_decay=epsilon_decay)
 
     results = []          # 'win', 'loss', 'draw' за кожен епізод
     win_rates = []        # % перемог за кожні 100 епізодів
     LOG_EVERY = 100
 
-    print(f"Навчання: {episodes} епізодів | суперник рандом={opponent_random_prob}")
+    print(f"Навчання: {episodes} епізодів | режим суперника={opponent_mode}")
     print("-" * 55)
 
+    def canon_state(obs: np.ndarray, player: int) -> np.ndarray:
+        board = obs[:-1].astype(np.int8)
+        return board * player
+
     for ep in range(episodes):
-        state, _ = env.reset()
+        obs, _ = env.reset(options={"start_player": 1})
         done = False
-        result = "draw"
+        info = {"winner": 0}
 
         while not done:
-            valid_actions = env.get_valid_actions()
+            player = int(obs[-1])
+
+            if opponent_mode == "selfplay" or player == 1:
+                state = canon_state(obs, player)
+                valid_actions = env.get_valid_actions(player)
+                if not valid_actions:
+                    info = {"winner": -player}
+                    break
+
+                action = agent.choose_action(state, valid_actions)
+                next_obs, reward, terminated, truncated, info = env.step(action)
+                done = terminated or truncated
+
+                next_player = int(next_obs[-1])
+                next_state = canon_state(next_obs, next_player)
+                next_valid = env.get_valid_actions(next_player) if not done else []
+                agent.update(state, action, reward, next_state, done, next_valid)
+                obs = next_obs
+                continue
+
+            # Режим random: хід суперника виконується випадково, без оновлення Q
+            valid_actions = env.get_valid_actions(player)
             if not valid_actions:
+                info = {"winner": -player}
                 break
 
-            action = agent.choose_action(state, valid_actions)
-            next_state, reward, terminated, truncated, info = env.step(action)
+            action = int(np.random.choice(valid_actions))
+            obs, _, terminated, truncated, info = env.step(action)
             done = terminated or truncated
-
-            next_valid = env.get_valid_actions() if not done else []
-            agent.update(state, action, reward, next_state, done, next_valid)
-            state = next_state
 
         agent.decay_epsilon()
 
@@ -95,7 +120,7 @@ def _plot(win_rates: list, log_every: int):
 def _parse_args():
     p = argparse.ArgumentParser(description="Навчання Q-learning агента для Шашок 6x6")
     p.add_argument("--episodes",              type=int,   default=5000)
-    p.add_argument("--opponent-random-prob",  type=float, default=0.3)
+    p.add_argument("--opponent-mode",         type=str,   default="random", choices=["random", "selfplay"])
     p.add_argument("--alpha",                 type=float, default=0.1)
     p.add_argument("--gamma",                 type=float, default=0.95)
     p.add_argument("--epsilon-decay",         type=float, default=0.995)
@@ -107,7 +132,7 @@ if __name__ == "__main__":
     args = _parse_args()
     train(
         episodes=args.episodes,
-        opponent_random_prob=args.opponent_random_prob,
+        opponent_mode=args.opponent_mode,
         alpha=args.alpha,
         gamma=args.gamma,
         epsilon_decay=args.epsilon_decay,

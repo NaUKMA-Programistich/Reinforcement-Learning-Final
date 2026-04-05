@@ -19,20 +19,21 @@ from gymnasium import spaces
 class CheckersEnv(gym.Env):
     metadata = {"render_modes": ["human", "ansi"]}
 
-    def __init__(self, opponent_random_prob=0.3, max_steps=200, render_mode=None):
+    def __init__(self, max_steps=200, render_mode=None, start_player=1):
         super().__init__()
-        self.opponent_random_prob = opponent_random_prob  # стохастичний суперник
         self.max_steps = max_steps
         self.render_mode = render_mode
+        self.start_player = 1 if start_player >= 0 else -1
 
-        # Спостереження: плаский масив 6x6 (значення від -2 до 2)
-        self.observation_space = spaces.Box(low=-2, high=2, shape=(36,), dtype=np.int8)
+        # Спостереження: плаский масив 6x6 + current_player
+        self.observation_space = spaces.Box(low=-2, high=2, shape=(37,), dtype=np.int8)
 
         # Дія: (from_pos * 36 + to_pos), де pos = row*6 + col
         self.action_space = spaces.Discrete(36 * 36)
 
         self.board = None
         self.steps = 0
+        self.current_player = self.start_player
 
     # ------------------------------------------------------------------
     # Ініціалізація
@@ -55,8 +56,11 @@ class CheckersEnv(gym.Env):
         super().reset(seed=seed)
         self.board = self._init_board()
         self.steps = 0
+        self.current_player = self.start_player
+        if options and "start_player" in options:
+            self.current_player = 1 if options["start_player"] >= 0 else -1
         self.move_history = []
-        return self.board.flatten().copy(), {}
+        return self._obs(), {}
 
     # ------------------------------------------------------------------
     # Допоміжні методи
@@ -118,7 +122,7 @@ class CheckersEnv(gym.Env):
             became_king = True
 
         return {
-            "player": "agent" if player == 1 else "opp",
+            "player": int(player),
             "piece": int(piece),
             "from": (fr, fc),
             "to": (tr, tc),
@@ -160,72 +164,55 @@ class CheckersEnv(gym.Env):
         fr, fc, tr, tc = move
         return (fr * 6 + fc) * 36 + (tr * 6 + tc)
 
-    def get_valid_actions(self):
-        """Валідні індекси дій для поточного стану (хід агента)."""
-        return [self._move_to_action(m) for m in self._get_valid_moves(1)]
+    def get_valid_actions(self, player=None):
+        """Валідні індекси дій для гравця (за замовчуванням — поточний)."""
+        p = self.current_player if player is None else int(np.sign(player) or 1)
+        return [self._move_to_action(m) for m in self._get_valid_moves(p)]
 
     # ------------------------------------------------------------------
     # Основний цикл
 
     def step(self, action):
         self.steps += 1
+        player = self.current_player
         move = self._action_to_move(action)
-        valid_moves = self._get_valid_moves(1)
+        valid_moves = self._get_valid_moves(player)
 
         if move not in valid_moves:
             # Невалідний хід — штраф
-            return self.board.flatten().copy(), -0.1, False, False, {"invalid": True}
+            return self._obs(), -0.1, False, False, {"invalid": True, "player": player}
 
-        agent_event = self._apply_move(move, 1)
-        agent_event["step"] = self.steps
-        self.move_history.append(agent_event)
+        event = self._apply_move(move, player)
+        event["step"] = self.steps
+        self.move_history.append(event)
 
         game_over, winner = self._check_game_over()
         if game_over:
-            return self._obs(), float(winner), True, False, {"winner": winner, "last_events": [agent_event]}
-
-        # Хід суперника (стохастичний)
-        opp_event = None
-        opp_moves = self._get_valid_moves(-1)
-        if opp_moves:
-            if np.random.random() < self.opponent_random_prob:
-                opp_move = opp_moves[np.random.randint(len(opp_moves))]
-            else:
-                # Жадібний: якщо є взяття — бере, інакше перший хід
-                captures = [m for m in opp_moves if abs(m[2] - m[0]) == 2]
-                opp_move = captures[0] if captures else opp_moves[0]
-            opp_event = self._apply_move(opp_move, -1)
-            opp_event["step"] = self.steps
-            self.move_history.append(opp_event)
-
-        game_over, winner = self._check_game_over()
-        last_events = [e for e in [agent_event, opp_event] if e is not None]
-        if game_over:
-            return self._obs(), float(winner), True, False, {"winner": winner, "last_events": last_events}
-
-        # Невеликий проміжний сигнал на основі матеріалу
-        agent_pieces = float(np.sum(self.board > 0))
-        opp_pieces   = float(np.sum(self.board < 0))
-        reward = 0.01 * (agent_pieces - opp_pieces) / 6.0
+            reward = float(winner * player)
+            return self._obs(), reward, True, False, {"winner": winner, "last_events": [event]}
 
         if self.steps >= self.max_steps:
-            return self._obs(), 0.0, True, False, {"winner": 0}
+            return self._obs(), 0.0, True, False, {"winner": 0, "last_events": [event]}
 
-        return self._obs(), reward, False, False, {"last_events": last_events}
+        self.current_player *= -1
+        return self._obs(), 0.0, False, False, {"last_events": [event], "next_player": self.current_player}
 
     def _obs(self):
-        return self.board.flatten().copy()
+        return np.concatenate(
+            [self.board.flatten().copy(), np.array([self.current_player], dtype=np.int8)]
+        )
 
     # ------------------------------------------------------------------
     # Рендеринг
 
     def render(self):
         symbols = {0: ".", 1: "o", 2: "O", -1: "x", -2: "X"}
-        agent_count = int(np.sum(self.board > 0))
-        opp_count   = int(np.sum(self.board < 0))
+        white_count = int(np.sum(self.board > 0))
+        black_count = int(np.sum(self.board < 0))
         lines = [
-            f"  0 1 2 3 4 5    Агент(o/O): {agent_count}  Суперник(x/X): {opp_count}"
+            f"  0 1 2 3 4 5    Білі(o/O): {white_count}  Чорні(x/X): {black_count}"
         ]
+        lines.append(f"Поточний гравець: {'білі (+1)' if self.current_player == 1 else 'чорні (-1)'}")
         for row in range(6):
             row_str = f"{row} " + " ".join(symbols[int(self.board[row][col])] for col in range(6))
             lines.append(row_str)

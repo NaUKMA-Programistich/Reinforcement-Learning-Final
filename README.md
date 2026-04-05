@@ -23,4 +23,23 @@
 Використанням бібліотеки Gymnasium.
 
 Дошка 6 на 6, обмежені частини, стохастичний супротивник (випадкові ходи іноді)
+
+======
+DQN (нейромережа над тензором дошки)
+
+Додано окремий DQN тренер, де стан кодується як тензор [5, 6, 6]:
+- білі шашки
+- білі дамки
+- чорні шашки
+- чорні дамки
+- канал "чия черга" (+1 або -1)
+
+Запуск:
+	python train_dqn.py --episodes 20000 --opponent-mode random
+	python train_dqn.py --episodes 20000 --opponent-mode selfplay
+
+Параметри:
+- --opponent-mode random|selfplay
+- --gamma, --lr, --batch-size, --buffer-size
+- --target-update-every, --epsilon-decay
   

@@ -208,3 +208,6 @@ __marimo__/
 
 q_table.pkl
 training_results.png
+
+*.pt
+*.png

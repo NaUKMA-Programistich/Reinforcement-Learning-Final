@@ -20,17 +20,40 @@ MODEL_PATH = "q_table.pkl"
 
 def run_train():
     episodes = int(input("Кількість епізодів [5000]: ").strip() or 5000)
-    prob = float(input("Ймовірність рандому суперника (0–1) [0.3]: ").strip() or 0.3)
+    mode = (input("Режим суперника (random/selfplay) [random]: ").strip() or "random").lower()
+    if mode not in {"random", "selfplay"}:
+        print("Невірний режим. Використано: random")
+        mode = "random"
     alpha = float(input("Швидкість навчання alpha [0.1]: ").strip() or 0.1)
     gamma = float(input("Дисконт gamma [0.95]: ").strip() or 0.95)
 
     from train import train
     train(
         episodes=episodes,
-        opponent_random_prob=prob,
+        opponent_mode=mode,
         alpha=alpha,
         gamma=gamma,
         save_path=MODEL_PATH,
+    )
+
+
+def run_train_dqn():
+    episodes = int(input("Кількість епізодів [10000]: ").strip() or 10000)
+    mode = (input("Режим суперника (random/selfplay) [random]: ").strip() or "random").lower()
+    if mode not in {"random", "selfplay"}:
+        print("Невірний режим. Використано: random")
+        mode = "random"
+
+    lr = float(input("Learning rate [0.001]: ").strip() or 0.001)
+    gamma = float(input("Дисконт gamma [0.99]: ").strip() or 0.99)
+
+    from train_dqn import train_dqn
+    train_dqn(
+        episodes=episodes,
+        opponent_mode=mode,
+        lr=lr,
+        gamma=gamma,
+        save_path="dqn_model.pt",
     )
 
 
@@ -41,7 +64,7 @@ _PIECE_SYMBOLS = {1: "o", 2: "O", -1: "x", -2: "X"}
 
 def _format_event(event):
     """Форматує одну подію ходу для виводу в лог."""
-    player_label = "Агент   " if event["player"] == "agent" else "Суперник"
+    player_label = "Білі(+1)" if event["player"] == 1 else "Чорні(-1)"
     fr, fc = event["from"]
     tr, tc = event["to"]
     piece_sym = _PIECE_SYMBOLS.get(event["piece"], "?")
@@ -60,9 +83,8 @@ def _format_event(event):
 
 def run_watch():
     delay = float(input("Затримка між ходами (сек) [0.5]: ").strip() or 0.5)
-    prob  = float(input("Ймовірність рандому суперника [0.3]: ").strip() or 0.3)
 
-    env = CheckersEnv(opponent_random_prob=prob, render_mode="human")
+    env = CheckersEnv(render_mode="human", start_player=1)
     agent = QLearningAgent(epsilon=0.0)
 
     if os.path.exists(MODEL_PATH):
@@ -83,12 +105,17 @@ def run_watch():
     env.render()
 
     while not done:
-        valid_actions = env.get_valid_actions()
+        current_player = int(state[-1])
+        valid_actions = env.get_valid_actions(current_player)
         if not valid_actions:
             print("Немає ходів!")
             break
 
-        action = agent.choose_action(state, valid_actions)
+        if current_player == 1:
+            action = agent.choose_action(state[:-1], valid_actions)
+        else:
+            action = int(np.random.choice(valid_actions))
+
         state, _, terminated, truncated, info = env.step(action)
         done = terminated or truncated
         step += 1
@@ -125,9 +152,8 @@ def run_watch():
 
 def run_evaluate():
     n = int(input("Кількість ігор [200]: ").strip() or 200)
-    prob = float(input("Ймовірність рандому суперника [0.3]: ").strip() or 0.3)
 
-    env = CheckersEnv(opponent_random_prob=prob)
+    env = CheckersEnv(start_player=1)
     agent = QLearningAgent(epsilon=0.0)
 
     if os.path.exists(MODEL_PATH):
@@ -144,10 +170,16 @@ def run_evaluate():
         info = {}
 
         while not done:
-            valid_actions = env.get_valid_actions()
+            current_player = int(state[-1])
+            valid_actions = env.get_valid_actions(current_player)
             if not valid_actions:
                 break
-            action = agent.choose_action(state, valid_actions)
+
+            if current_player == 1:
+                action = agent.choose_action(state[:-1], valid_actions)
+            else:
+                action = int(np.random.choice(valid_actions))
+
             state, _, terminated, truncated, info = env.step(action)
             done = terminated or truncated
 
@@ -173,8 +205,9 @@ MENU = """
 ║  RL: Шашки 6×6 (Q-Learning)         ║
 ╠══════════════════════════════════════╣
 ║  1. Навчити агента                   ║
-║  2. Переглянути гру агента           ║
-║  3. Оцінити агента                   ║
+║  2. Навчити DQN агента               ║
+║  3. Переглянути гру агента           ║
+║  4. Оцінити агента                   ║
 ║  0. Вийти                            ║
 ╚══════════════════════════════════════╝
 """
@@ -187,8 +220,10 @@ def main():
         if choice == "1":
             run_train()
         elif choice == "2":
-            run_watch()
+            run_train_dqn()
         elif choice == "3":
+            run_watch()
+        elif choice == "4":
             run_evaluate()
         elif choice == "0":
             print("До побачення!")
