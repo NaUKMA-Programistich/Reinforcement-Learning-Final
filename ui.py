@@ -19,6 +19,7 @@ import pygame._freetype
 
 from checkers_env import CheckersEnv
 from agent import QLearningAgent
+from dqn_agent import DQNAgent
 
 
 class _FTFont:
@@ -30,7 +31,10 @@ class _FTFont:
         surf, _ = self._f.render(text, color, background)
         return surf
 
-MODEL_PATH = "q_table.pkl"
+# MODEL_PATH = "q_table.pkl"
+MODEL_PATH = r"D:\NAUKMA\year2\trim2\RL\project\Reinforcement-Learning-Final\experiments\20260405_214514\dqn_model_best.pt"
+GAME_MODE = "human_vs_model"  # "model_vs_random" or "human_vs_model"
+HUMAN_PLAYER = -1               # -1=black, 1=white in human_vs_model mode
 
 # ── Розміри ──────────────────────────────────────────────────────────────────
 CELL      = 70
@@ -86,6 +90,15 @@ def draw_highlight(surface: pygame.Surface, last_from, last_to) -> None:
             surface.blit(overlay, (c * CELL, r * CELL))
 
 
+def draw_selected_from(surface: pygame.Surface, selected_from) -> None:
+    if not selected_from:
+        return
+    r, c = selected_from
+    overlay = pygame.Surface((CELL, CELL), pygame.SRCALPHA)
+    overlay.fill((80, 170, 255, 95))
+    surface.blit(overlay, (c * CELL, r * CELL))
+
+
 def draw_pieces(surface: pygame.Surface, board: np.ndarray) -> None:
     radius = CELL // 2 - 10
     rows, cols = board.shape
@@ -119,6 +132,7 @@ def draw_panel(
     paused:       bool,
     speed_ms:     int,
     winner,
+    game_mode:    str,
     move_log:     list,
 ) -> None:
     px = BOARD_W
@@ -177,6 +191,11 @@ def draw_panel(
     surface.blit(spd, (px + 12, y))
     y += spd.get_height() + 6
 
+    mode_text = "Режим: Модель vs Рандом" if game_mode == "model_vs_random" else "Режим: Ти vs Модель"
+    mode_surf = font_sm.render(mode_text, True, C_MUTED)
+    surface.blit(mode_surf, (px + 12, y))
+    y += mode_surf.get_height() + 6
+
     divider(y);  y += 10
 
     # Журнал ходів
@@ -199,7 +218,7 @@ def draw_panel(
             break
 
     # Підказки клавіш (знизу)
-    hints = ["ПРОБІЛ — пауза/старт", "R — нова гра", "+ / − — швидкість", "ESC — вийти"]
+    hints = ["ПРОБІЛ — пауза/старт", "R — нова гра", "H — Ти vs Модель", "G — Модель vs Рандом", "ESC — вийти"]
     cy = WIN_H - len(hints) * 17 - 8
     divider(cy - 6)
     for h in hints:
@@ -228,11 +247,30 @@ def main() -> None:
     font_med = make_font(17)
     font_sm  = make_font(14)
 
-    # Завантаження агента
-    agent = QLearningAgent(epsilon=0.0)
+    # Завантаження агента: .pt/.pth -> DQN, .pkl -> Q-learning
+    model_ext = os.path.splitext(MODEL_PATH)[1].lower()
+    agent = None
+    agent_kind = "none"
+
     if os.path.exists(MODEL_PATH):
-        agent.load(MODEL_PATH)
-        print(f"Модель завантажено: {MODEL_PATH}")
+        try:
+            if model_ext in {".pt", ".pth"}:
+                agent = DQNAgent(board_size=BOARD_SIZE)
+                agent.load(MODEL_PATH)
+                agent.epsilon = 0.0
+                agent_kind = "dqn"
+            elif model_ext == ".pkl":
+                agent = QLearningAgent(epsilon=0.0)
+                agent.load(MODEL_PATH)
+                agent_kind = "qtable"
+            else:
+                print(f"Непідтримуваний формат моделі: {model_ext}")
+
+            if agent is not None:
+                print(f"Модель завантажено: {MODEL_PATH} ({agent_kind})")
+        except Exception as exc:
+            print(f"Не вдалося завантажити модель: {exc}")
+            agent = None
     else:
         print("Модель не знайдена — агент грає випадково.")
 
@@ -241,7 +279,28 @@ def main() -> None:
         s, _ = e.reset()
         return e, s, False, None, [], None, None
 
+    def action_to_move(action: int):
+        board_area = BOARD_SIZE * BOARD_SIZE
+        from_pos, to_pos = divmod(action, board_area)
+        return (
+            from_pos // BOARD_SIZE,
+            from_pos % BOARD_SIZE,
+            to_pos // BOARD_SIZE,
+            to_pos % BOARD_SIZE,
+        )
+
+    def choose_model_action(curr_state, valid_actions):
+        if agent is None:
+            return int(np.random.choice(valid_actions))
+        if agent_kind == "dqn":
+            state_t = agent.obs_to_tensor(curr_state)
+            return agent.choose_action(state_t, valid_actions)
+        return agent.choose_action(curr_state[:-1], valid_actions)
+
     env, state, done, winner, move_log, last_from, last_to = new_game()
+    game_mode = GAME_MODE
+    selected_from = None
+    pending_human_action = None
 
     paused         = False
     speed_ms       = 600
@@ -271,6 +330,24 @@ def main() -> None:
                 elif event.key == pygame.K_r:
                     env, state, done, winner, move_log, last_from, last_to = new_game()
                     paused = False
+                    selected_from = None
+                    pending_human_action = None
+                    last_step_time = now
+
+                elif event.key == pygame.K_h:
+                    game_mode = "human_vs_model"
+                    env, state, done, winner, move_log, last_from, last_to = new_game()
+                    paused = False
+                    selected_from = None
+                    pending_human_action = None
+                    last_step_time = now
+
+                elif event.key == pygame.K_g:
+                    game_mode = "model_vs_random"
+                    env, state, done, winner, move_log, last_from, last_to = new_game()
+                    paused = False
+                    selected_from = None
+                    pending_human_action = None
                     last_step_time = now
 
                 elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
@@ -279,6 +356,36 @@ def main() -> None:
                 elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
                     speed_ms = min(2000, speed_ms + 100)
 
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if game_mode == "human_vs_model" and not done and not paused:
+                    current_player = int(state[-1])
+                    if current_player == HUMAN_PLAYER:
+                        mx, my = event.pos
+                        if 0 <= mx < BOARD_W and 0 <= my < BOARD_H:
+                            col = mx // CELL
+                            row = my // CELL
+                            clicked = (row, col)
+
+                            valid_actions = env.get_valid_actions(current_player)
+                            valid_moves = [action_to_move(a) for a in valid_actions]
+                            start_cells = {(fr, fc) for fr, fc, _, _ in valid_moves}
+
+                            if selected_from is None:
+                                if clicked in start_cells:
+                                    selected_from = clicked
+                            else:
+                                candidates = [
+                                    a for a in valid_actions
+                                    if action_to_move(a) == (selected_from[0], selected_from[1], clicked[0], clicked[1])
+                                ]
+                                if candidates:
+                                    pending_human_action = int(candidates[0])
+                                    selected_from = None
+                                elif clicked in start_cells:
+                                    selected_from = clicked
+                                else:
+                                    selected_from = None
+
         # ── Крок гри ──
         if not paused and not done and (now - last_step_time >= speed_ms):
             current_player = int(state[-1])
@@ -286,23 +393,36 @@ def main() -> None:
             if not valid_actions:
                 done, winner = True, 0
             else:
-                if current_player == 1:
-                    action = agent.choose_action(state[:-1], valid_actions)
+                action = None
+
+                if game_mode == "model_vs_random":
+                    if current_player == 1:
+                        action = choose_model_action(state, valid_actions)
+                    else:
+                        action = int(np.random.choice(valid_actions))
                 else:
-                    action = int(np.random.choice(valid_actions))
+                    if current_player == HUMAN_PLAYER:
+                        if pending_human_action in valid_actions:
+                            action = int(pending_human_action)
+                            pending_human_action = None
+                        else:
+                            pending_human_action = None
+                    else:
+                        action = choose_model_action(state, valid_actions)
 
-                state, _, terminated, truncated, info = env.step(action)
-                done = terminated or truncated
+                if action is not None:
+                    state, _, terminated, truncated, info = env.step(action)
+                    done = terminated or truncated
 
-                new_evs = info.get("last_events", [])
-                move_log.extend(new_evs)
+                    new_evs = info.get("last_events", [])
+                    move_log.extend(new_evs)
 
-                if new_evs and new_evs[-1]["player"] == 1:
-                    last_from = new_evs[-1]["from"]
-                    last_to   = new_evs[-1]["to"]
+                    if new_evs and new_evs[-1]["player"] == 1:
+                        last_from = new_evs[-1]["from"]
+                        last_to   = new_evs[-1]["to"]
 
-                if done:
-                    winner = info.get("winner", 0)
+                    if done:
+                        winner = info.get("winner", 0)
 
             last_step_time = now
 
@@ -310,6 +430,7 @@ def main() -> None:
         screen.fill(C_BG)
         draw_board(screen)
         draw_highlight(screen, last_from, last_to)
+        draw_selected_from(screen, selected_from)
         draw_pieces(screen, env.board)
 
         agent_count = int(np.sum(env.board > 0))
@@ -318,7 +439,7 @@ def main() -> None:
         draw_panel(
             screen, font_big, font_med, font_sm,
             agent_count, opp_count, env.steps,
-            paused, speed_ms, winner, move_log,
+            paused, speed_ms, winner, game_mode, move_log,
         )
 
         pygame.display.flip()
