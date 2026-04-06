@@ -1,5 +1,5 @@
 """
-Навчання DQN-агента для шашок 6x6.
+Навчання DQN-агента для шашок 8x8.
 
 Приклади запуску:
   python train_dqn.py --episodes 20000 --opponent-mode random
@@ -12,9 +12,11 @@ import argparse
 import numpy as np
 import matplotlib.pyplot as plt
 import torch
+from pathlib import Path
 
 from checkers_env import CheckersEnv
 from dqn_agent import DQNAgent, DQNConfig
+from experiment_utils import create_experiment_dir, write_hyperparameters
 
 
 def evaluate_agent(agent: DQNAgent, env: CheckersEnv, num_games: int = 100) -> float:
@@ -52,6 +54,9 @@ def evaluate_agent(agent: DQNAgent, env: CheckersEnv, num_games: int = 100) -> f
 def train_dqn(
     episodes: int = 10000,
     opponent_mode: str = "random",
+    board_size: int = 8,
+    initial_rows: int = 3,
+    max_steps: int = 400,
     gamma: float = 0.99,
     lr: float = 3e-4,
     batch_size: int = 128,
@@ -67,6 +72,12 @@ def train_dqn(
     if opponent_mode not in {"random", "selfplay"}:
         raise ValueError("opponent_mode має бути 'random' або 'selfplay'")
 
+    experiment_dir = create_experiment_dir()
+    final_model_path = experiment_dir / Path(save_path).name
+    best_checkpoint_path = experiment_dir / f"{Path(save_path).stem}_best{Path(save_path).suffix}"
+    plot_path = experiment_dir / "training_results_dqn.png"
+    hyperparameters_path = experiment_dir / "hyperparameters.txt"
+
     cfg = DQNConfig(
         gamma=gamma,
         lr=lr,
@@ -78,20 +89,44 @@ def train_dqn(
         reward_clip=reward_clip,
     )
 
-    env = CheckersEnv(start_player=1)
-    agent = DQNAgent(config=cfg)
+    env = CheckersEnv(board_size=board_size, initial_rows=initial_rows, max_steps=max_steps, start_player=1)
+    agent = DQNAgent(config=cfg, board_size=board_size)
+
+    write_hyperparameters(
+        hyperparameters_path,
+        {
+            "episodes": episodes,
+            "opponent_mode": opponent_mode,
+            "board_size": board_size,
+            "initial_rows": initial_rows,
+            "max_steps": max_steps,
+            "gamma": gamma,
+            "lr": lr,
+            "batch_size": batch_size,
+            "buffer_size": buffer_size,
+            "target_update_every": target_update_every,
+            "tau": tau,
+            "epsilon_decay": epsilon_decay,
+            "reward_clip": reward_clip,
+            "eval_every": eval_every,
+            "eval_games": eval_games,
+            "save_path": str(final_model_path),
+            "best_checkpoint_path": str(best_checkpoint_path),
+            "experiment_dir": str(experiment_dir),
+        },
+    )
 
     results = []
     win_rates = []
     losses = []
     eval_results = []
     best_eval_win_rate = 0.0
-    best_checkpoint_path = save_path.replace(".pt", "_best.pt")
     LOG_EVERY = 100
 
     print(
-        f"DQN навчання: {episodes} епізодів | режим суперника={opponent_mode} | device={agent.device}"
+        f"DQN навчання: {episodes} епізодів | board={board_size}x{board_size} | режим суперника={opponent_mode} | device={agent.device}"
     )
+    print(f"Experiment folder: {experiment_dir}")
     print(f"Оцінка кожні {eval_every} епізодів, checkpoint: {best_checkpoint_path}")
     print("-" * 80)
 
@@ -171,22 +206,23 @@ def train_dqn(
             )
             if eval_wr > best_eval_win_rate:
                 best_eval_win_rate = eval_wr
-                agent.save(best_checkpoint_path)
+                agent.save(str(best_checkpoint_path))
                 print(f"  ✓ Нова найкраща модель збережена: {best_checkpoint_path}")
 
-    agent.save(save_path)
-    print(f"\nФінальна модель збережено: {save_path}")
+    agent.save(str(final_model_path))
+    print(f"\nФінальна модель збережено: {final_model_path}")
+    print(f"Параметри збережено: {hyperparameters_path}")
     print(f"Найкраща модель (за оцінкою): {best_checkpoint_path} (win rate={best_eval_win_rate:.1f}%)")
 
-    _plot(win_rates, LOG_EVERY, eval_results, eval_every)
+    _plot(win_rates, LOG_EVERY, plot_path, eval_results, eval_every)
     return agent
 
 
-def _plot(win_rates: list, log_every: int, eval_results: list = None, eval_every: int = 500):
+def _plot(win_rates: list, log_every: int, plot_path: Path, eval_results: list = None, eval_every: int = 500):
     fig, ax = plt.subplots(figsize=(12, 5))
     
     episodes = range(log_every, (len(win_rates) + 1) * log_every, log_every)
-    ax.plot(list(episodes), win_rates, marker="o", linewidth=1.5, label="Training (greedy 50 games)")
+    ax.plot(list(episodes), win_rates, marker="o", linewidth=1.5, label="Training (100 games)")
     
     if eval_results:
         eval_episodes = range(eval_every, (len(eval_results) + 1) * eval_every, eval_every)
@@ -194,20 +230,23 @@ def _plot(win_rates: list, log_every: int, eval_results: list = None, eval_every
     
     ax.set_xlabel("Епізод")
     ax.set_ylabel("Win Rate (%)")
-    ax.set_title("DQN: Шашки 6×6 — прогрес навчання")
+    ax.set_title("DQN: Шашки 8×8 — прогрес навчання")
     ax.grid(True, alpha=0.3)
     ax.legend()
     ax.set_ylim([0, 105])
     plt.tight_layout()
-    plt.savefig("training_results_dqn.png", dpi=120)
+    plt.savefig(plot_path, dpi=120)
     plt.show()
-    print("Графік збережено: training_results_dqn.png")
+    print(f"Графік збережено: {plot_path}")
 
 
 def _parse_args():
-    p = argparse.ArgumentParser(description="Навчання DQN агента для Шашок 6x6")
+    p = argparse.ArgumentParser(description="Навчання DQN агента для Шашок 8x8")
     p.add_argument("--episodes", type=int, default=10000)
     p.add_argument("--opponent-mode", type=str, default="random", choices=["random", "selfplay"])
+    p.add_argument("--board-size", type=int, default=8)
+    p.add_argument("--initial-rows", type=int, default=3)
+    p.add_argument("--max-steps", type=int, default=400)
     p.add_argument("--gamma", type=float, default=0.99)
     p.add_argument("--lr", type=float, default=3e-4)
     p.add_argument("--batch-size", type=int, default=128)
@@ -227,6 +266,9 @@ if __name__ == "__main__":
     train_dqn(
         episodes=args.episodes,
         opponent_mode=args.opponent_mode,
+        board_size=args.board_size,
+        initial_rows=args.initial_rows,
+        max_steps=args.max_steps,
         gamma=args.gamma,
         lr=args.lr,
         batch_size=args.batch_size,

@@ -1,5 +1,5 @@
 """
-Pygame UI для перегляду гри RL-агента в шашки 6×6.
+Pygame UI для перегляду гри RL-агента в шашки 8×8.
 
 Запуск:
     python ui.py
@@ -33,14 +33,13 @@ class _FTFont:
 MODEL_PATH = "q_table.pkl"
 
 # ── Розміри ──────────────────────────────────────────────────────────────────
-CELL    = 90
-ROWS    = 6
-COLS    = 6
-BOARD_W = COLS * CELL   # 540
-BOARD_H = ROWS * CELL   # 540
+CELL      = 70
+BOARD_SIZE = 8
+BOARD_W   = BOARD_SIZE * CELL   # 560
+BOARD_H   = BOARD_SIZE * CELL   # 560
 PANEL_W = 300
-WIN_W   = BOARD_W + PANEL_W  # 840
-WIN_H   = BOARD_H            # 540
+WIN_W   = BOARD_W + PANEL_W  # 860
+WIN_H   = BOARD_H            # 560
 FPS     = 60
 
 # ── Кольори ───────────────────────────────────────────────────────────────────
@@ -71,8 +70,8 @@ PIECE_SYMS = {1: "o", 2: "O", -1: "x", -2: "X"}
 # ── Малювання дошки ───────────────────────────────────────────────────────────
 
 def draw_board(surface: pygame.Surface) -> None:
-    for r in range(ROWS):
-        for c in range(COLS):
+    for r in range(BOARD_SIZE):
+        for c in range(BOARD_SIZE):
             color = C_LIGHT_SQ if (r + c) % 2 == 0 else C_DARK_SQ
             pygame.draw.rect(surface, color, (c * CELL, r * CELL, CELL, CELL))
 
@@ -89,8 +88,9 @@ def draw_highlight(surface: pygame.Surface, last_from, last_to) -> None:
 
 def draw_pieces(surface: pygame.Surface, board: np.ndarray) -> None:
     radius = CELL // 2 - 10
-    for row in range(ROWS):
-        for col in range(COLS):
+    rows, cols = board.shape
+    for row in range(rows):
+        for col in range(cols):
             piece = int(board[row][col])
             if piece == 0:
                 continue
@@ -134,7 +134,7 @@ def draw_panel(
     y = 14
 
     # Заголовок
-    title = font_big.render("RL Шашки 6×6", True, C_WHITE)
+    title = font_big.render("RL Шашки 8×8", True, C_WHITE)
     blit_center(title, y)
     y += title.get_height() + 8
     divider(y);  y += 12
@@ -191,7 +191,7 @@ def draw_panel(
         king   = " ♛" if ev["became_king"]  else ""
         pl     = "Бі" if ev["player"] == 1 else "Чо"
         line   = f"#{ev.get('step','?'):>3} {pl} {sym}({fr},{fc})→({tr},{tc}){cap}{king}"
-        col    = C_AGENT if ev["player"] == "agent" else C_OPP
+        col    = C_AGENT if ev["player"] == 1 else C_OPP
         lt     = font_sm.render(line, True, col)
         surface.blit(lt, (px + 12, y))
         y += lt.get_height() + 1
@@ -212,7 +212,7 @@ def draw_panel(
 
 def main() -> None:
     pygame.init()
-    pygame.display.set_caption("RL Шашки 6×6")
+    pygame.display.set_caption("RL Шашки 8×8")
     screen = pygame.display.set_mode((WIN_W, WIN_H))
     clock  = pygame.time.Clock()
 
@@ -237,7 +237,7 @@ def main() -> None:
         print("Модель не знайдена — агент грає випадково.")
 
     def new_game():
-        e = CheckersEnv(start_player=1)
+        e = CheckersEnv(board_size=8, initial_rows=3, max_steps=400, start_player=1)
         s, _ = e.reset()
         return e, s, False, None, [], None, None
 

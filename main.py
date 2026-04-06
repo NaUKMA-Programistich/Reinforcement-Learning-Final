@@ -51,6 +51,7 @@ def run_train_dqn():
     train_dqn(
         episodes=episodes,
         opponent_mode=mode,
+        board_size=8,
         lr=lr,
         gamma=gamma,
         save_path="dqn_model.pt",
@@ -84,7 +85,7 @@ def _format_event(event):
 def run_watch():
     delay = float(input("Затримка між ходами (сек) [0.5]: ").strip() or 0.5)
 
-    env = CheckersEnv(render_mode="human", start_player=1)
+    env = CheckersEnv(board_size=8, initial_rows=3, max_steps=400, render_mode="human", start_player=1)
     agent = QLearningAgent(epsilon=0.0)
 
     if os.path.exists(MODEL_PATH):
@@ -100,7 +101,7 @@ def run_watch():
 
     os.system("clear" if os.name == "posix" else "cls")
     print("─" * 42)
-    print("  RL Шашки 6×6  |  Хід #0 — початок гри")
+    print("  RL Шашки 8×8  |  Хід #0 — початок гри")
     print("─" * 42)
     env.render()
 
@@ -125,7 +126,7 @@ def run_watch():
 
         os.system("clear" if os.name == "posix" else "cls")
         print("─" * 42)
-        print(f"  RL Шашки 6×6  |  Хід #{step}")
+        print(f"  RL Шашки 8×8  |  Хід #{step}")
         print("─" * 42)
         env.render()
         print("─" * 42)
@@ -153,7 +154,7 @@ def run_watch():
 def run_evaluate():
     n = int(input("Кількість ігор [200]: ").strip() or 200)
 
-    env = CheckersEnv(start_player=1)
+    env = CheckersEnv(board_size=8, initial_rows=3, max_steps=400, start_player=1)
     agent = QLearningAgent(epsilon=0.0)
 
     if os.path.exists(MODEL_PATH):
@@ -202,7 +203,7 @@ def run_evaluate():
 
 MENU = """
 ╔══════════════════════════════════════╗
-║  RL: Шашки 6×6 (Q-Learning)         ║
+║  RL: Шашки 8×8 (Q-Learning)         ║
 ╠══════════════════════════════════════╣
 ║  1. Навчити агента                   ║
 ║  2. Навчити DQN агента               ║

@@ -1,9 +1,9 @@
 """
-DQN агент для гри в Шашки 6x6.
+DQN агент для гри в Шашки.
 
 Ідея:
-- Стан подається як тензор [5, 6, 6] (чотири канали фігур + канал ходу)
-- Мережа апроксимує Q(s, a) для всіх 1296 дій
+- Стан подається як тензор [5, board_size, board_size] (чотири канали фігур + канал ходу)
+- Мережа апроксимує Q(s, a) для всіх legal action pairs
 - При виборі дії застосовується маска валідних ходів
 """
 
@@ -24,8 +24,9 @@ Transition = Tuple[np.ndarray, int, float, np.ndarray, float, np.ndarray]
 
 
 class BoardQNet(nn.Module):
-    def __init__(self, action_size: int = 36 * 36):
+    def __init__(self, board_size: int, action_size: int):
         super().__init__()
+        self.board_size = board_size
         self.features = nn.Sequential(
             nn.Conv2d(5, 32, kernel_size=3, padding=1),
             nn.ReLU(),
@@ -34,7 +35,7 @@ class BoardQNet(nn.Module):
         )
         self.head = nn.Sequential(
             nn.Flatten(),
-            nn.Linear(64 * 6 * 6, 256),
+            nn.Linear(64 * board_size * board_size, 256),
             nn.ReLU(),
             nn.Linear(256, action_size),
         )
@@ -46,6 +47,7 @@ class BoardQNet(nn.Module):
 
 @dataclass
 class DQNConfig:
+    board_size: int = 8
     gamma: float = 0.99
     lr: float = 3e-4
     batch_size: int = 128
@@ -59,13 +61,15 @@ class DQNConfig:
 
 
 class DQNAgent:
-    def __init__(self, config: DQNConfig | None = None, device: str | None = None):
+    def __init__(self, config: DQNConfig | None = None, device: str | None = None, board_size: int | None = None):
         self.config = config or DQNConfig()
-        self.action_size = 36 * 36
+        self.board_size = board_size or self.config.board_size
+        self.board_area = self.board_size * self.board_size
+        self.action_size = self.board_area * self.board_area
         self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
 
-        self.online = BoardQNet(self.action_size).to(self.device)
-        self.target = BoardQNet(self.action_size).to(self.device)
+        self.online = BoardQNet(self.board_size, self.action_size).to(self.device)
+        self.target = BoardQNet(self.board_size, self.action_size).to(self.device)
         self.target.load_state_dict(self.online.state_dict())
         self.target.eval()
 
@@ -80,10 +84,9 @@ class DQNAgent:
     # ------------------------------------------------------------------
     # Стан -> тензор
 
-    @staticmethod
-    def obs_to_tensor(obs: np.ndarray) -> np.ndarray:
+    def obs_to_tensor(self, obs: np.ndarray) -> np.ndarray:
         """
-        Перетворення спостереження env (37,) у тензор [5,6,6].
+        Перетворення спостереження env у тензор [5, board_size, board_size].
 
         Канали:
           0: білі шашки
@@ -92,19 +95,19 @@ class DQNAgent:
           3: чорні дамки
           4: чия черга (+1 або -1), заповнений весь канал
         """
-        board = obs[:-1].reshape(6, 6)
+        board = obs[:-1].reshape(self.board_size, self.board_size)
         player = float(obs[-1])
 
         c0 = (board == 1).astype(np.float32)
         c1 = (board == 2).astype(np.float32)
         c2 = (board == -1).astype(np.float32)
         c3 = (board == -2).astype(np.float32)
-        c4 = np.full((6, 6), player, dtype=np.float32)
+        c4 = np.full((self.board_size, self.board_size), player, dtype=np.float32)
 
         return np.stack([c0, c1, c2, c3, c4], axis=0)
 
     @staticmethod
-    def actions_to_mask(valid_actions: List[int], action_size: int = 36 * 36) -> np.ndarray:
+    def actions_to_mask(valid_actions: List[int], action_size: int) -> np.ndarray:
         mask = np.zeros(action_size, dtype=np.bool_)
         if valid_actions:
             mask[np.asarray(valid_actions, dtype=np.int64)] = True
@@ -201,11 +204,18 @@ class DQNAgent:
             "optimizer": self.optimizer.state_dict(),
             "epsilon": self.epsilon,
             "config": self.config.__dict__,
+            "board_size": self.board_size,
         }
         torch.save(payload, path)
 
     def load(self, path: str) -> None:
         payload = torch.load(path, map_location=self.device)
+        saved_board_size = int(payload.get("board_size", self.board_size))
+        if saved_board_size != self.board_size:
+            raise ValueError(
+                f"Несумісний board_size: модель з {saved_board_size}x{saved_board_size}, "
+                f"а агент очікує {self.board_size}x{self.board_size}"
+            )
         self.online.load_state_dict(payload["online"])
         self.target.load_state_dict(payload.get("target", payload["online"]))
         if "optimizer" in payload:

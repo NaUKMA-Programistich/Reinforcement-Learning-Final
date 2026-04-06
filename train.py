@@ -1,5 +1,5 @@
 """
-Навчання Q-learning агента для гри в Шашки 6x6.
+Навчання Q-learning агента для гри в Шашки 8x8.
 
 Запуск:
     python train.py
@@ -9,9 +9,11 @@
 import argparse
 import numpy as np
 import matplotlib.pyplot as plt
+from pathlib import Path
 
 from checkers_env import CheckersEnv
 from agent import QLearningAgent
+from experiment_utils import create_experiment_dir, write_hyperparameters
 
 
 def train(
@@ -25,14 +27,36 @@ def train(
     if opponent_mode not in {"random", "selfplay"}:
         raise ValueError("opponent_mode має бути 'random' або 'selfplay'")
 
-    env = CheckersEnv(start_player=1)
+    experiment_dir = create_experiment_dir()
+    final_model_path = experiment_dir / Path(save_path).name
+    plot_path = experiment_dir / "training_results.png"
+    hyperparameters_path = experiment_dir / "hyperparameters.txt"
+
+    env = CheckersEnv(board_size=8, initial_rows=3, max_steps=400, start_player=1)
     agent = QLearningAgent(alpha=alpha, gamma=gamma, epsilon_decay=epsilon_decay)
+
+    write_hyperparameters(
+        hyperparameters_path,
+        {
+            "episodes": episodes,
+            "opponent_mode": opponent_mode,
+            "alpha": alpha,
+            "gamma": gamma,
+            "epsilon_decay": epsilon_decay,
+            "save_path": str(final_model_path),
+            "board_size": 8,
+            "initial_rows": 3,
+            "max_steps": 400,
+            "experiment_dir": str(experiment_dir),
+        },
+    )
 
     results = []          # 'win', 'loss', 'draw' за кожен епізод
     win_rates = []        # % перемог за кожні 100 епізодів
     LOG_EVERY = 100
 
     print(f"Навчання: {episodes} епізодів | режим суперника={opponent_mode}")
+    print(f"Experiment folder: {experiment_dir}")
     print("-" * 55)
 
     def canon_state(obs: np.ndarray, player: int) -> np.ndarray:
@@ -94,31 +118,32 @@ def train(
                 f"Q-станів: {len(agent.q_table)}"
             )
 
-    agent.save(save_path)
-    print(f"\nМодель збережено: {save_path}")
+    agent.save(str(final_model_path))
+    print(f"\nМодель збережено: {final_model_path}")
+    print(f"Параметри збережено: {hyperparameters_path}")
 
-    _plot(win_rates, LOG_EVERY)
+    _plot(win_rates, LOG_EVERY, plot_path)
     return agent
 
 
-def _plot(win_rates: list, log_every: int):
+def _plot(win_rates: list, log_every: int, plot_path: Path):
     episodes = range(log_every, (len(win_rates) + 1) * log_every, log_every)
     plt.figure(figsize=(10, 4))
     plt.plot(list(episodes), win_rates, marker="o", linewidth=1.5)
     plt.xlabel("Епізод")
     plt.ylabel(f"Перемог за {log_every} епізодів")
-    plt.title("Q-Learning: Шашки 6×6 — прогрес навчання")
+    plt.title("Q-Learning: Шашки 8×8 — прогрес навчання")
     plt.grid(True, alpha=0.3)
     plt.tight_layout()
-    plt.savefig("training_results.png", dpi=120)
+    plt.savefig(plot_path, dpi=120)
     plt.show()
-    print("Графік збережено: training_results.png")
+    print(f"Графік збережено: {plot_path}")
 
 
 # ------------------------------------------------------------------
 
 def _parse_args():
-    p = argparse.ArgumentParser(description="Навчання Q-learning агента для Шашок 6x6")
+    p = argparse.ArgumentParser(description="Навчання Q-learning агента для Шашок 8x8")
     p.add_argument("--episodes",              type=int,   default=5000)
     p.add_argument("--opponent-mode",         type=str,   default="random", choices=["random", "selfplay"])
     p.add_argument("--alpha",                 type=float, default=0.1)
