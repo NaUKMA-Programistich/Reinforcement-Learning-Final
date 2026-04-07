@@ -68,6 +68,7 @@ def train_dqn(
     save_path: str = "dqn_model.pt",
     eval_every: int = 500,
     eval_games: int = 50,
+    chart_every: int = 500,
 ):
     if opponent_mode not in {"random", "selfplay"}:
         raise ValueError("opponent_mode має бути 'random' або 'selfplay'")
@@ -110,6 +111,7 @@ def train_dqn(
             "reward_clip": reward_clip,
             "eval_every": eval_every,
             "eval_games": eval_games,
+            "chart_every": chart_every,
             "save_path": str(final_model_path),
             "best_checkpoint_path": str(best_checkpoint_path),
             "experiment_dir": str(experiment_dir),
@@ -128,6 +130,7 @@ def train_dqn(
     )
     print(f"Experiment folder: {experiment_dir}")
     print(f"Оцінка кожні {eval_every} епізодів, checkpoint: {best_checkpoint_path}")
+    print(f"Графік зберігається кожні {chart_every} епізодів: {plot_path}")
     print("-" * 80)
 
     for ep in range(episodes):
@@ -209,16 +212,28 @@ def train_dqn(
                 agent.save(str(best_checkpoint_path))
                 print(f"  ✓ Нова найкраща модель збережена: {best_checkpoint_path}")
 
+        # Periodic chart saving for interrupted/stale runs.
+        if chart_every > 0 and (ep + 1) % chart_every == 0:
+            _plot(win_rates, LOG_EVERY, plot_path, eval_results, eval_every, show=False)
+            print(f"  [PLOT @ Ep {ep+1}] Графік оновлено: {plot_path}")
+
     agent.save(str(final_model_path))
     print(f"\nФінальна модель збережено: {final_model_path}")
     print(f"Параметри збережено: {hyperparameters_path}")
     print(f"Найкраща модель (за оцінкою): {best_checkpoint_path} (win rate={best_eval_win_rate:.1f}%)")
 
-    _plot(win_rates, LOG_EVERY, plot_path, eval_results, eval_every)
+    _plot(win_rates, LOG_EVERY, plot_path, eval_results, eval_every, show=True)
     return agent
 
 
-def _plot(win_rates: list, log_every: int, plot_path: Path, eval_results: list = None, eval_every: int = 500):
+def _plot(
+    win_rates: list,
+    log_every: int,
+    plot_path: Path,
+    eval_results: list = None,
+    eval_every: int = 500,
+    show: bool = False,
+):
     fig, ax = plt.subplots(figsize=(12, 5))
     
     episodes = range(log_every, (len(win_rates) + 1) * log_every, log_every)
@@ -236,7 +251,9 @@ def _plot(win_rates: list, log_every: int, plot_path: Path, eval_results: list =
     ax.set_ylim([0, 105])
     plt.tight_layout()
     plt.savefig(plot_path, dpi=120)
-    plt.show()
+    if show:
+        plt.show()
+    plt.close(fig)
     print(f"Графік збережено: {plot_path}")
 
 
@@ -258,6 +275,7 @@ def _parse_args():
     p.add_argument("--save", type=str, default="dqn_model.pt")
     p.add_argument("--eval-every", type=int, default=500)
     p.add_argument("--eval-games", type=int, default=50)
+    p.add_argument("--chart-every", type=int, default=500)
     return p.parse_args()
 
 
@@ -280,4 +298,5 @@ if __name__ == "__main__":
         save_path=args.save,
         eval_every=args.eval_every,
         eval_games=args.eval_games,
+        chart_every=args.chart_every,
     )

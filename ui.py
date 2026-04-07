@@ -32,7 +32,7 @@ class _FTFont:
         return surf
 
 # MODEL_PATH = "q_table.pkl"
-MODEL_PATH = r"D:\NAUKMA\year2\trim2\RL\project\Reinforcement-Learning-Final\experiments\20260405_214514\dqn_model_best.pt"
+MODEL_PATH = r"D:\NAUKMA\year2\trim2\RL\project\Reinforcement-Learning-Final\experiments\20260406_222528\dqn_model_best.pt"
 GAME_MODE = "human_vs_model"  # "model_vs_random" or "human_vs_model"
 HUMAN_PLAYER = -1               # -1=black, 1=white in human_vs_model mode
 
@@ -351,10 +351,10 @@ def main() -> None:
                     last_step_time = now
 
                 elif event.key in (pygame.K_PLUS, pygame.K_EQUALS, pygame.K_KP_PLUS):
-                    speed_ms = max(100, speed_ms - 100)
+                    speed_ms = max(100, speed_ms + 100)
 
                 elif event.key in (pygame.K_MINUS, pygame.K_KP_MINUS):
-                    speed_ms = min(2000, speed_ms + 100)
+                    speed_ms = min(2000, speed_ms - 100)
 
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if game_mode == "human_vs_model" and not done and not paused:
