@@ -16,33 +16,4 @@
 Приділити увагу візуалізації та користувацькому інтерфейсу.
 
 ======
-Опис від студента:
-
-Розробляємо реалізацію reinforcement learning для гри "Шашки"
-
-Використанням бібліотеки Gymnasium.
-
-Реальна дошка 8 на 8, стандартний стартовий розклад фігур, стохастичний супротивник (випадкові ходи іноді)
-
-======
-DQN (нейромережа над тензором дошки)
-
-Додано окремий DQN тренер, де стан кодується як тензор [5, 8, 8]:
-- білі шашки
-- білі дамки
-- чорні шашки
-- чорні дамки
-- канал "чия черга" (+1 або -1)
-
-Запуск:
-	python train_dqn.py --episodes 20000 --opponent-mode random
-	python train_dqn.py --episodes 20000 --opponent-mode selfplay
-
-Параметри:
-- --board-size 8
-- --initial-rows 3
-- --max-steps 400
-- --opponent-mode random|selfplay
-- --gamma, --lr, --batch-size, --buffer-size
-- --target-update-every, --epsilon-decay
   
